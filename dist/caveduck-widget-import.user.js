@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Caveduck編輯器
 // @namespace    https://caveduck.io/
-// @version      1.8
+// @version      1.10
 // @description  可將 Google Sheet 兩欄／三欄（TSV）貼上併匯入，也可將現有欄位內容匯出成可貼回試算表的格式。支援關鍵字書（基礎＋快捷指令＋翻譯）、小工具介面和骰子預設。
 // @author       @lyre273
 // @homepage     https://lyre-projects.pages.dev/
@@ -90,12 +90,12 @@
       && PRIMARY_RE.test(String(b.className)));
     return cands.find((b) => b.closest('.sticky')) || cands.find((b) => /儲存|저장|保存|^Save$/i.test((b.innerText || '').trim())) || null;
   }
-  function confirmBox({ title, body, warn }) {
+  function confirmBox({ title, body, warn, fit }) {
     return new Promise((resolve) => {
       const wrap = document.createElement('div');
       wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);pointer-events:auto;font:14px/1.8 system-ui,-apple-system,"Segoe UI",sans-serif;';
       wrap.innerHTML = `
-        <div style="width:min(430px,90vw);background:${C.bg};color:${C.ink};border:1px solid ${C.line};border-radius:12px;box-shadow:0 18px 46px rgba(0,0,0,.45);overflow:hidden;">
+        <div style="width:${fit ? 'max-content;min-width:min(320px,92vw);max-width:92vw' : 'min(430px,90vw)'};background:${C.bg};color:${C.ink};border:1px solid ${C.line};border-radius:12px;box-shadow:0 18px 46px rgba(0,0,0,.45);overflow:hidden;">
           <div style="padding:18px 20px 8px;text-align:center;font-size:15px;font-weight:700;color:${C.danger};">${esc(title)}</div>
           <div style="padding:0 20px;text-align:center;white-space:pre-wrap;">${esc(body)}</div>
           <div style="padding:18px 20px 0;text-align:center;font-weight:700;">${(warn || []).map((t) => esc(t)).join('<br>')}</div>
@@ -209,7 +209,7 @@
     addButton: () => { const ADD = ['新增資訊', '添加信息', '정보 추가', 'Add Info', 'Add', '情報追加', '追加']; return [...document.querySelectorAll('button')].filter((b) => !inPanel(b) && isVisible(b)).find((b) => ADD.includes((b.innerText || '').replace(/\s+/g, ' ').trim())); },
     async importOverwrite(rows, opts, log) {
       let cur = this.rows(); const addBtn = this.addButton(); let guard = 0;
-      while (cur.length < rows.length) { if (!addBtn) { log('⚠ 找不到「新增資訊」按鈕'); break; } addBtn.click(); await sleep(220); cur = this.rows(); if (++guard > rows.length + 8) { log('⚠ 新增逾時'); break; } }
+      while (cur.length < rows.length) { if (!addBtn) { log('⚠ 找不到「新增資訊」按鈕'); break; } addBtn.click(); await sleep(220); cur = this.rows(); if (++guard > rows.length + 8) { log('⚠ 新增的列一直沒出現，已停止'); break; } }
       let trim = 0;
       while (this.rows().length > rows.length) { const rs = this.rows(); const del = rs[rs.length - 1]?.del; if (!del) break; del.click(); let ok = null; for (let k = 0; k < 15 && !ok; k++) { await sleep(120); ok = dialogConfirmButton(); } if (ok) ok.click(); await sleep(350); if (++trim > rows.length + 60) break; }
       cur = this.rows();
@@ -370,7 +370,7 @@
     },
     async import(rows, opts, log) {
       if (detectTab() === 'shortcut') { log('⚠ 現在在「快捷指令」分頁。請先切到「基礎」分頁再匯入關鍵字（快捷指令請用切過去後的面板）'); return false; }
-      if (!this.entries().length && !this.addEntryButton()) { log('⚠ 找不到項目區塊（.lorebook-entry），網站可能又改版了'); return false; }
+      if (!this.entries().length && !this.addEntryButton()) { log('⚠ 找不到關鍵字項目，網站的版面可能有變動'); return false; }
       const existing = this.entries();
       const blankOnly = !opts.overwrite && existing.length === 1 && !this.chipButtons(existing[0]).length && !(this.contentArea(existing[0])?.value || '').trim();
       if (blankOnly) opts = { ...opts, overwrite: true };
@@ -382,7 +382,7 @@
       const ok = await confirmBox({ title: opts.overwrite && !blankOnly ? '即將覆蓋匯入' : '即將新增匯入', body: ask, warn: LORE_WARN });
       if (!ok) { log('已取消，沒有動到任何東西'); return false; }
       const total = opts.overwrite ? Math.max(existing.length, rows.length) : existing.length + rows.length;
-      if (total > this.ITEM_WARN) log(`⚠ 合計 ${total} 筆，可能超過網站上限（舊版上限 ${this.ITEM_WARN} 筆），超出的可能存不進去`);
+      if (total > this.ITEM_WARN) log(`⚠ 合計 ${total} 筆，可能超過網站上限（${this.ITEM_WARN} 筆），超出的可能存不進去`);
       let n = 0;
       if (opts.overwrite) {
         const hit = Math.min(rows.length, existing.length);
@@ -519,21 +519,30 @@
     },
     async import(rows, opts, log) {
       if (detectTab() !== 'shortcut') { log('⚠ 現在不在「快捷指令」分頁，請先切過去再匯入'); return false; }
-      if (!this.panel()) { log('⚠ 找不到快捷指令分頁（#lorebook-shortcut-panel），網站可能又改版了'); return false; }
+      if (!this.panel()) { log('⚠ 找不到快捷指令分頁，網站的版面可能有變動'); return false; }
       const existing = this.rows();
       const blankOnly = !opts.overwrite && existing.length === 1 && this.isBlank(existing[0]);
       if (blankOnly) opts = { ...opts, overwrite: true };
       const trRows = rows.filter((r) => Object.keys(r.tr || {}).length);
       const isNew = !Lore.loreId();
+      const over = isNew ? [] : this.overLimit(trRows);
+      const nHit = opts.overwrite ? Math.min(rows.length, existing.length) : 0;
+      const nAdd = rows.length - nHit;
+      const nDel = opts.overwrite ? Math.max(0, existing.length - rows.length) : 0;
       const ask = blankOnly
-        ? `現有的 1 條是空白卡片，會直接填進去，其餘 ${rows.length - 1} 條接在後面新增`
+        ? `新增 ${rows.length} 條（第 1 條填進現有的空白卡片）`
         : opts.overwrite
-          ? `現有 ${existing.length} 條的前 ${Math.min(rows.length, existing.length)} 條會被改寫${rows.length > existing.length ? `，並在後面新增 ${rows.length - existing.length} 條` : ''}${existing.length > rows.length ? `，後面 ${existing.length - rows.length} 條會被刪除` : ''}`
-          : `現有 ${existing.length} 條完全不動，照貼上順序在最後面加上 ${rows.length} 條`;
-      const warn = [...LORE_WARN];
-      if (trRows.length && !isNew) warn.unshift(`其中 ${trRows.length} 條帶翻譯：填完外層會先替你按一次網站「儲存」（翻譯只能填已儲存的指令），`, '再開「管理翻譯」逐語言勾「不參與翻譯」並填入；填完請再按一次「儲存」');
-      if (trRows.length && isNew) warn.unshift('這本還沒儲存過：這次只填外層，翻譯請先按「儲存」後再匯入一次');
-      const ok = await confirmBox({ title: opts.overwrite && !blankOnly ? '即將覆蓋匯入快捷指令' : '即將新增匯入快捷指令', body: ask, warn });
+          ? [nHit ? `改寫 ${nHit} 條` : '', nAdd ? `新增 ${nAdd} 條` : ''].filter(Boolean).join('、')
+          : `新增 ${rows.length} 條，現有 ${existing.length} 條不動`;
+      const warn = [];
+      if (nDel) warn.push(`後面 ${nDel} 條舊指令會被刪除`);
+      if (trRows.length && isNew) warn.push('這本還沒儲存過，這次只填原文', '翻譯請儲存後再匯入一次');
+      if (trRows.length && !isNew) warn.push(`${trRows.length} 條帶翻譯：有變更會先自動儲存一次`);
+      if (over.length) {
+        warn.push(`${over.length} 格譯文超過字數，建議先取消改表格`);
+        log(`⚠ 譯文超過上限（名稱 ${this.NAME_MAX}、說明 ${this.DESC_MAX}、提示詞 ${this.PROMPT_MAX} 字）：${over.slice(0, 12).join('、')}${over.length > 12 ? `…等 ${over.length} 格` : ''}`);
+      }
+      const ok = await confirmBox({ title: opts.overwrite && !blankOnly ? '覆蓋匯入快捷指令' : '新增匯入快捷指令', body: ask, warn, fit: true });
       if (!ok) { log('已取消，沒有動到任何東西'); return false; }
       let n = 0;
       if (opts.overwrite) {
@@ -561,7 +570,7 @@
         }
         log(`已新增 ${n} 條（現有 ${existing.length} 條沒動）`);
       }
-      if (trRows.length && !isNew) await this.fillTranslations(trRows, log);
+      if (trRows.length && !isNew) return (await this.fillTranslations(trRows, log)) || true;
       return true;
     },
     async exportGrid(log) {
@@ -598,23 +607,56 @@
       if (!d) { log('⚠ 開啟管理翻譯失敗'); return { dialog: null, opened: false }; }
       await sleep(500); return { dialog: d, opened: true };
     },
+    allSaved(names) {
+      const have = new Set((this.saved || []).map((s) => s.name));
+      return names.every((n) => have.has(n)) && (this.saved || []).length === this.rows().length;
+    },
     async waitSaved(names) {
       for (let t = 0; t < 25; t++) {
         await sleep(600);
         try { await Lore.fetchAll(); } catch (e) {  }
-        const have = new Set((this.saved || []).map((s) => s.name));
-        if (names.every((n) => have.has(n)) && (this.saved || []).length === this.rows().length) return true;
+        if (this.allSaved(names)) return true;
       }
       return false;
+    },
+    overLimit(trRows) {
+      const MAX = { name: this.NAME_MAX, description: this.DESC_MAX, prompt: this.PROMPT_MAX };
+      const out = [];
+      trRows.forEach((r) => SHORT_LANGS.forEach((l) => SHORT_FIELDS.forEach((f) => {
+        const v = r.tr[l] && r.tr[l][f]; if (v == null) return;
+        const n = [...(f === 'prompt' ? v : v.replace(/\s+/g, ' ').trim())].length;
+        if (n > MAX[f]) out.push(`${this.LANG_LABEL[l]}／${r.name} 的${this.FIELD_LABEL[f]} ${n} 字`);
+      })));
+      return out;
+    },
+    async invalidCells(d) {
+      const nameOf = new Map((this.saved || []).map((s) => [s.uuid, s.name]));
+      const FIELD = { 'translated-name': 'name', 'translated-description': 'description', 'source-prompt': 'prompt' };
+      const out = [];
+      for (const lang of SHORT_LANGS) {
+        const tab = this.langTab(d, lang); if (!tab) continue;
+        tab.click(); await sleep(250);
+        d.querySelectorAll('[aria-invalid="true"]').forEach((el) => {
+          const m = /-shortcut-(.+)-(translated-name|translated-description|source-prompt)$/.exec(el.id || '');
+          if (m) out.push(`${this.LANG_LABEL[lang]}／${nameOf.get(m[1]) || '（對不到名稱）'} 的${this.FIELD_LABEL[FIELD[m[2]]]}`);
+        });
+      }
+      return out;
     },
     async fillTranslations(trRows, log) {
       const save = siteSaveButton();
       if (!save) { log('⚠ 找不到網站的「儲存」鈕，翻譯沒有填；請自己儲存後再匯入一次'); return false; }
-      log('先按網站「儲存」登記指令…');
-      save.click();
       const need = [...new Set(trRows.map((r) => r.name).filter(Boolean))];
-      if (!(await this.waitSaved(need))) { log('⚠ 儲存後 API 一直沒看到全部指令（可能被網站擋下，例如超過字數上限），翻譯沒有填'); return false; }
-      log('已儲存，開「管理翻譯」填譯文…');
+      if (save.disabled) {
+        try { await Lore.fetchAll(); } catch (e) {  }
+        if (!this.allSaved(need)) { log('⚠ 網站的「儲存」鈕是灰的，而這些指令還沒儲存過（多半是名稱、說明或提示詞不合規），翻譯沒有填；改好後再匯入一次'); return 'blocked'; }
+        log('原文不用先儲存（網站的「儲存」鈕是灰的），直接開「管理翻譯」填譯文…');
+      } else {
+        log('先按網站「儲存」把指令存起來…');
+        save.click();
+        if (!(await this.waitSaved(need))) { log('⚠ 按了「儲存」但指令沒有全部存進去（可能有欄位超過字數上限），翻譯沒有填'); return false; }
+        log('已儲存，開「管理翻譯」填譯文…');
+      }
       const { dialog: d, opened } = await this.open(log);
       if (!d) return false;
       if (!d.querySelector('[role="tab"][id*="-tab-"]')) { log('⚠ 管理翻譯視窗裡沒有語言頁籤，翻譯沒有填'); if (opened) Trans.close(d); return false; }
@@ -637,18 +679,29 @@
             const v = r.tr[lang][f]; if (v == null) continue;
             const el = this.field(d, uuid, f);
             if (!el) { log(`⚠ ${this.LANG_LABEL[lang]}／${r.name}：找不到${this.FIELD_LABEL[f]}欄位`); continue; }
-            if (el.readOnly) { log(`⚠ ${this.LANG_LABEL[lang]}／${r.name}：${this.FIELD_LABEL[f]}仍是唯讀，略過`); continue; }
+            if (el.readOnly) { log(`⚠ ${this.LANG_LABEL[lang]}／${r.name}：${this.FIELD_LABEL[f]}還鎖著不能填，略過`); continue; }
             setReactValue(el, v); n++;
           }
         }
         total += n; log(`${this.LANG_LABEL[lang]}：填入 ${n} 格`);
       }
+      await sleep(300);
+      const after = siteSaveButton();
+      const bad = after && after.disabled ? await this.invalidCells(d) : [];
       const first = d.querySelector('[role="tab"]'); if (first) { first.click(); await sleep(200); }
       if (missing.size) log(`⚠ ${missing.size} 個名稱在已儲存的指令裡找不到：${[...missing].slice(0, 5).join('、')}${missing.size > 5 ? '…' : ''}`);
       log(`翻譯共填入 ${total} 格，勾了 ${ticked} 處「不參與翻譯」`);
       if (opened) Trans.close(d);
-      log('⚠ 翻譯還是草稿，記得再按一次網站「儲存」。');
-      return true;
+      if (!after || !after.disabled) { log('⚠ 翻譯有變更，還是草稿：記得再按一次網站「儲存」。'); return true; }
+      const outerBad = [...(this.panel() || document).querySelectorAll('[aria-invalid="true"]')].filter(isVisible).length;
+      if (bad.length || outerBad) {
+        if (bad.length) log(`⚠ 網站的「儲存」鈕是灰的：有 ${bad.length} 格譯文不合規（名稱 ${this.NAME_MAX} 字內且不能空白、說明 ${this.DESC_MAX} 字內、提示詞 ${this.PROMPT_MAX} 字內）：${bad.slice(0, 12).join('、')}${bad.length > 12 ? '…' : ''}`);
+        if (bad.length) log('「管理翻譯」視窗會留著、停在有問題的那一格：改好後關掉視窗，再按網站「儲存」；想放棄就重新整理頁面，改表格後重新匯入。');
+        if (outerBad) log(`⚠ 網站的「儲存」鈕是灰的：這一頁有 ${outerBad} 個欄位被網站標成不合規（紅框），改好才能儲存。`);
+        return 'blocked';
+      }
+      log('翻譯跟已儲存的內容相同，沒有東西要存（網站的「儲存」鈕是灰的屬正常）。');
+      return 'clean';
     },
   };
 
@@ -917,7 +970,7 @@
   const Dice = {
     API: '/api/dice-templates',
     NOTATIONS: ['1D6', '2D6', '3D6', '1D20', '1D100'],
-    INTERVALS: [1, 2, 3, 5, 10, 20, 30, 50, 100],
+    INTERVAL_MIN: 1, INTERVAL_MAX: 10000,
     LIMITS: { title: 100, condition: 200, instructions: 400 },
     HEADERS: ['id', '名稱', '骰子類型', '觸發方式', '每隔N輪', '擲骰條件', '各結果指示', '公開'],
     ALIAS: {
@@ -966,14 +1019,16 @@
         const txt = await r.text(); let data = null; try { data = JSON.parse(txt); } catch (_) {  }
         if (r.status === 429 && attempt < 3) {
           const ra = parseInt(r.headers.get('retry-after') || '60', 10) || 60;
-          if (log) log(`網站說寫入太頻繁（429），等 ${ra} 秒後重試…`);
+          if (log) log(`網站說操作太頻繁，等 ${ra} 秒後再繼續…`);
           await sleep((ra + 1) * 1000);
           this.writeTimes = []; continue;
         }
         if (!r.ok) {
           const e0 = data && data.errors && data.errors[0];
           const msg = e0 && e0.msg ? this.zodMsg(e0.msg) : (data && data.error && data.error.message) || (data && data.code) || txt.replace(/<[^>]+>/g, ' ').trim().slice(0, 120);
-          throw new Error(`${method} ${path || '/'} 回 ${r.status}：${msg}`);
+          const err = new Error(`網站沒有接受這次操作（代碼 ${r.status}）${msg ? `：${msg}` : ''}`);
+          err.status = r.status;
+          throw err;
         }
         return data;
       }
@@ -1009,7 +1064,7 @@
     },
     draftsFromJson(text) {
       const j = JSON.parse(text); const items = Array.isArray(j) ? j : (j.items || []);
-      if (!Array.isArray(items) || !items.length) throw new Error('JSON 裡沒有 items');
+      if (!Array.isArray(items) || !items.length) throw new Error('貼上的內容裡找不到骰子資料');
       return items.map((it, i) => {
         const c = it.config || {};
         return {
@@ -1030,7 +1085,7 @@
       if (!this.NOTATIONS.includes(c.notation)) e.push(`骰子類型「${d.raw.notation}」不對，只能是 ${this.NOTATIONS.join('／')}`);
       if (!c.mode) e.push(`觸發方式「${d.raw.mode}」不對，寫「條件判定」或「每隔N輪」`);
       if (c.interval == null) c.interval = target ? target.config.interval : 1;
-      if (!this.INTERVALS.includes(c.interval)) e.push(`每隔N輪「${d.raw.interval}」不在選單裡，只能是 ${this.INTERVALS.join('／')}`);
+      if (!Number.isInteger(c.interval) || c.interval < this.INTERVAL_MIN || c.interval > this.INTERVAL_MAX) e.push(`每隔N輪「${d.raw.interval}」不對，要寫 ${this.INTERVAL_MIN}～${this.INTERVAL_MAX} 的整數`);
       if (c.condition.length > L.condition) e.push(`擲骰條件 ${c.condition.length} 字，上限 ${L.condition}`);
       if (c.mode === 'condition' && !c.condition.trim()) e.push('條件判定一定要填擲骰條件');
       if (!c.instructions.trim()) e.push('各結果指示不能空白'); else if (c.instructions.length > L.instructions) e.push(`各結果指示 ${c.instructions.length} 字，上限 ${L.instructions}`);
@@ -1089,7 +1144,7 @@
         try {
           if (r.action === 'create') {
             const out = await this.api('POST', '', body, log); const it = (out && out.item) || out;
-            if (!it || it.id == null) throw new Error('新增後沒拿到 id');
+            if (!it || it.id == null) throw new Error('新增後在網站上找不到這顆骰子');
             r.newId = it.id; ids.push(it.id); res.created.push(r.d.title); log(`＋ 新增「${r.d.title}」→ id ${it.id}`);
             if (r.d.is_public) { await this.api('PATCH', `/${it.id}/share`, { is_public: 1 }, log); log('  設為公開'); }
           } else if (r.action === 'update') {
@@ -1119,7 +1174,7 @@
           const want = ids.filter((id) => now.includes(id)).concat(now.filter((id) => !ids.includes(id)));
           if (want.join(',') === now.join(',')) { log('順序已經跟貼上的一樣，不用重排'); res.finalIds = want; break; }
           try { await this.api('POST', '/reorder', { ids: want }, log); res.reordered = true; res.finalIds = want; log('↕ 已照貼上的順序排好（清單外的接在最後）'); break; }
-          catch (e) { if (k === 0 && /409/.test(e.message)) { log('排序時清單變了，重抓再試一次…'); await sleep(800); continue; } throw e; }
+          catch (e) { if (k === 0 && e.status === 409) { log('排序時清單有變動，重新讀取後再試一次…'); await sleep(800); continue; } throw e; }
         }
       }
       return res;
@@ -1129,13 +1184,13 @@
       for (const r of p.rows) {
         if (r.action === 'error' || r.action === 'same') continue;
         const id = r.newId != null ? r.newId : r.target.id; const it = byId.get(id);
-        if (!it) { bad.push(`「${r.d.title}」(id ${id}) 伺服器上找不到`); continue; }
+        if (!it) { bad.push(`「${r.d.title}」(id ${id}) 在網站上找不到`); continue; }
         const f = this.diffFields(r.d, it); if (f.length) bad.push(`「${r.d.title}」(id ${id}) 不一致：${f.map((k) => this.ZH[k]).join('、')}`);
       }
       if (opts.deleteOthers) p.leftover.forEach((e) => { if (byId.has(e.id)) bad.push(`「${e.title}」(id ${e.id}) 還在，沒刪成`); });
       if (res.reordered) { const now = items.map((e) => e.id).join(','), want = res.finalIds.filter((id) => byId.has(id)).join(','); if (now !== want) bad.push('順序跟貼上的不一樣'); }
       const pending = items.filter((i) => i.outcome_compilation && ['pending', 'processing'].includes(i.outcome_compilation.status)).length;
-      log(bad.length ? `✗ 回查有 ${bad.length} 項不一致` : '✓ 回查：伺服器上的內容跟貼上的一致');
+      log(bad.length ? `✗ 匯入後檢查：有 ${bad.length} 項跟貼上的不一樣` : '✓ 匯入後檢查：網站上的內容跟貼上的一致');
       bad.forEach((b) => log('  ' + b));
       if (pending) log(`網站正在背景重新整理 ${pending} 顆骰子的結果判定（會自己跑完，不用等）`);
       return bad;
@@ -1160,14 +1215,14 @@
     const helpRows = isDice
       ? [
         ['貼上格式', '從 Google Sheet 複製整張表（含第一列欄位名稱）直接貼：id、名稱、骰子類型、觸發方式、每隔N輪、擲骰條件、各結果指示、公開<br>欄位順序不限、可以沒有 id 欄'],
-        ['對應', '有 id 的列對 id 更新；沒 id 的先對名稱（同名唯一才對到），對不到就新增；內容沒變的列不會送出'],
-        ['欄位', '骰子類型 1D6／2D6／3D6／1D20／1D100；觸發方式「條件判定」或「每隔N輪」；每隔N輪只能是 1／2／3／5／10／20／30／50／100，留空＝沿用原值；擲骰條件 200 字、各結果指示 400 字（換行也算一字）；公開寫是／否，留空＝沿用原值'],
+        ['對應', '有 id 的列對 id 更新；沒 id 的先對名稱（同名唯一才對到），對不到就新增；內容沒變的列會略過'],
+        ['欄位', '骰子類型 1D6／2D6／3D6／1D20／1D100；觸發方式「條件判定」或「每隔N輪」；每隔N輪寫 1～10000 的整數（網站選單以外的數字＝選「自訂回合數」），留空＝沿用原值；擲骰條件 200 字、各結果指示 400 字（換行也算一字）；公開寫是／否，留空＝沿用原值'],
         ['預覽', '列出每一列要做什麼：新增／更新（哪幾欄變了）／不變／錯誤（哪裡不對）；有錯誤列整批不會跑'],
         ['套用貼上的順序', '照貼上的列序重排，貼上內容沒提到的骰子接在最後'],
         ['刪除清單外的骰子', '貼上內容沒提到的骰子會被刪掉，按匯入時會再確認一次；刪了救不回來'],
         ['匯出到剪貼簿', '把這頁所有骰子輸出成上述 8 欄的 TSV，第一列是欄位名稱，可直接貼進 Google Sheet'],
         ['速度', '網站每分鐘只收 5 次新增／更新（第 6 次起會被擋 60 秒），工具會自己等；一次改很多顆就要等幾分鐘，中途別關頁面'],
-        ['⚠', '這頁沒有儲存鈕，匯入直接寫進網站；存完網站會在背景重新編譯結果判定（幾十秒），列表要重新整理才看得到<br>有任何一列沒寫成，這次就不刪清單外、不重排，修好再匯入一次'],
+        ['⚠', '這頁沒有儲存鈕，匯入直接寫進網站；存完網站會在背景重新整理結果判定（幾十秒），列表要重新整理才看得到<br>有任何一列沒寫成，這次就不刪清單外、不重排，修好再匯入一次'],
       ]
       : isShort
       ? [
@@ -1175,16 +1230,16 @@
         ['空白格', '留空＝不動網頁上現有的值（新卡片就是留白）'],
         ['新增（不動現有）', '現有快捷指令完全不碰，新的照貼上順序加在最後面（整本只有一條空白卡片時會直接填進去）'],
         ['覆蓋現有', '整份取代：從第一條往下覆蓋；貼的比現有多會自動新增，比現有少時多出來的舊條目會被刪除'],
-        ['翻譯', '有翻譯欄的列：填完外層後會先替你按一次網站「儲存」（翻譯只能填已儲存的指令），再自動開「管理翻譯」，每種語言先勾「不參與翻譯」再填名稱／說明／提示詞，填完關窗<br>這本還沒儲存過（網址是 new）時只填外層，翻譯請儲存後再匯入一次'],
+        ['翻譯', '有翻譯欄的列：填完原文後會先替你按一次網站「儲存」（翻譯只能填已儲存的指令），再自動開「管理翻譯」，每種語言先勾「不參與翻譯」再填名稱／說明／提示詞，填完關窗<br>這本還沒儲存過（網址是 new）時只填原文，翻譯請儲存後再匯入一次'],
         ['匯出到剪貼簿', '讀「最後一次儲存」的內容輸出全部 33 欄（含各語言譯文，沒有的留白），第一列是標題，可直接貼進 Google Sheet'],
-        ['上限', '名稱 20 字、提示詞 400 字、說明 30 字；超過網站會拒絕儲存'],
-        ['⚠', '匯入後請檢查再按網站的「儲存」；帶翻譯的匯入中途會自動儲存一次，最後那次仍要自己按'],
+        ['上限', '名稱 20 字、提示詞 400 字、說明 30 字，譯文也一樣；超過時網站的「儲存」鈕會變灰，訊息區會列出是哪幾格'],
+        ['⚠', '匯入後請檢查再按網站的「儲存」；帶翻譯的匯入中途會自動儲存一次，最後那次仍要自己按<br>內容跟已儲存的相同時，網站的「儲存」鈕是灰的，代表沒有東西要存（訊息區會說明）'],
       ]
       : isLore
       ? [
         ['貼上格式', '從 Google Sheet 複製 A、B 兩欄直接貼（A＝關鍵字、B＝內容）<br>多個關鍵字用「,」或「|」分隔（關鍵字本身可含空格）；也吃純文字空行分組'],
         ['新增（不動現有）', '現有項目完全不碰，新項目照貼上順序加在清單最後面'],
-        ['覆蓋現有', '整份取代：從第一列往下覆蓋（先清掉該列關鍵字再重加）<br>貼的比現有多會自動新增；比現有少時，多出來的舊項目會被刪除'],
+        ['覆蓋現有', '整份取代：從第一列往下覆蓋<br>貼的比現有多會自動新增；比現有少時，多出來的舊項目會被刪除'],
         ['排序', '拖曳調整後按「套用順序」。列前編號＝原本的位置，拖曳後不變，套用並儲存後才重排<br>以「已儲存」的內容為準——畫面有未儲存變更會先請你儲存'],
         ['匯出到剪貼簿', '讀「最後一次儲存」的內容輸出成兩欄 TSV，關鍵字之間用「,」分隔<br>畫面上還沒儲存的草稿不會被匯出'],
         ['編號', '頁面上每個項目左上角的綠色號碼是本工具加的流水號，純顯示、不會存進網站'],
@@ -1364,7 +1419,7 @@
         if (!changed) { log('順序沒有變，不用套用'); return; }
         const ok = await confirmBox({
           title: '即將套用新順序',
-          body: `會把 ${order.length} 列的內容重寫回固定位置（實際需改寫 ${changed} 列）`,
+          body: `照新順序重排 ${order.length} 列（其中 ${changed} 列的內容會改寫）`,
           warn: LORE_WARN,
         });
         if (!ok) { log('已取消'); return; }
@@ -1412,12 +1467,15 @@
         if (isDice) { await diceRun(); return; }
         if (isShort) {
           const rows = parseShortRows($('#cd-text').value);
-          if (!rows.length) { log('⚠ 沒有解析到任何列'); return; }
-          if (await Short.import(rows, { overwrite: overwrite() }, log)) done('匯入完成——請檢查後按網站的「儲存」；儲存前重載頁面可整份丟棄');
+          if (!rows.length) { log('⚠ 貼上的內容讀不出任何一列'); return; }
+          const res = await Short.import(rows, { overwrite: overwrite() }, log);
+          if (res === 'clean') done('匯入完成——內容跟已儲存的相同，不用再按「儲存」');
+          else if (res === 'blocked') done('匯入完成，但網站的「儲存」鈕是灰的——請照上面的提示改好再儲存');
+          else if (res) done('匯入完成——請檢查後按網站的「儲存」；儲存前重載頁面可整份丟棄');
           return;
         }
         const { rows } = parseRows($('#cd-text').value, !isLore);
-        if (!rows.length) { log('⚠ 沒有解析到任何列'); return; }
+        if (!rows.length) { log('⚠ 貼上的內容讀不出任何一列'); return; }
         if (isLore) { if (await Lore.import(rows, { overwrite: overwrite() }, log)) done('匯入完成——請檢查後按網站的「儲存」；儲存前重載頁面可整份丟棄'); }
         else {
           await Widget.importOverwrite(rows, { a: $('#cd-a').checked, b: $('#cd-b').checked }, log);
